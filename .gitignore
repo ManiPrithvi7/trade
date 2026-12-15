@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/raw/*
+data/parquet/*
+data/theses.jsonl
+reports/
+.env
+!data/raw/.gitkeep
+!data/parquet/.gitkeep
+!reports/.gitkeep
+vendor/
