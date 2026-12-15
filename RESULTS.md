@@ -7,6 +7,7 @@ uv run python scripts/build_dataset.py
 uv run python scripts/run_baselines.py
 uv run python scripts/run_null.py --draws 2000
 uv run python scripts/run_sensitivity.py
+uv run python scripts/run_walkforward.py --train 3 --test 1
 ```
 
 ## Verdict
@@ -14,13 +15,16 @@ uv run python scripts/run_sensitivity.py
 **No edge. Stage 1 closes here.** The best of 18 configurations nets Sharpe
 **+0.21** over 10.1 years, and the family-wise permutation test gives it
 **p = 1.00**. This is not a near-miss; it is well inside the range a pure-noise
-search produces.
+search produces. The rolling walk-forward then settles the procedural question:
+selecting on in-sample Sharpe has rank correlation **−0.10** with next-year
+results and loses to blind equal-weighting, **−0.44 vs −0.18** pooled
+out-of-sample.
 
 ## What was run
 
 - **Data**: ECB reference rates via the keyless Frankfurter API — 6 pairs
   (EURUSD, GBPUSD, USDJPY, USDCHF, EURJPY, USDINR), 2557 daily bars each,
-  2015-01-01 → 2024-12-18 (10.1 years).
+  2016-12-16 → 2026-12-14 (10.1 years).
 - **Signals**: `momentum_90`, `momentum_200` (12-1 skip-1 style), `meanrev_20`
   (20-day z-score fade). 6 pairs × 3 signals = **18 configurations**, one
   definition shared by all three scripts (`src/fxbot/backtest/configs.py`).
@@ -110,6 +114,59 @@ strategy — the winner is not significant at *any* cost multiple, including
 zero swap — but it redirects what a stage-2 data push would have to buy:
 real broker swap/roll history, not tighter spread estimates.
 
+## Walk-forward — the search is worse than not searching
+
+Rolling 3-year train / 1-year test, 6 folds, warmup bars excluded (`scripts/run_walkforward.py`).
+
+| fold | train window | chosen on train | in-S Sharpe | OOS Sharpe | OOS rank | rank IC |
+|---|---|---|---|---|---|---|
+| 0 | 2017-09-29 → 2020-09-16 | USDINR/1d momentum_90 | +0.18 | −1.61 | 16/18 | +0.21 |
+| 1 | 2018-09-26 → 2021-09-09 | EURJPY/1d momentum_200 | +0.49 | −0.88 | 15/18 | −0.71 |
+| 2 | 2019-09-23 → 2022-08-31 | USDJPY/1d momentum_90 | +0.52 | −0.19 | 10/18 | −0.34 |
+| 3 | 2020-09-17 → 2023-08-24 | GBPUSD/1d meanrev_20 | +0.90 | −0.43 | 8/18 | −0.03 |
+| 4 | 2021-09-10 → 2024-08-20 | EURUSD/1d meanrev_20 | +0.54 | +0.12 | 8/18 | +0.08 |
+| 5 | 2022-09-01 → 2025-08-15 | EURUSD/1d meanrev_20 | +0.95 | +0.08 | 9/18 | +0.22 |
+
+Pooled out-of-sample over the 6 test years:
+
+| procedure | OOS Sharpe | SE |
+|---|---|---|
+| pick the best-of-18 on train, trade it next year | **−0.438** | 0.427 |
+| equal-weight all 18, no selection at all | −0.177 | 0.411 |
+
+Three things to read off this, in order of how much they hurt:
+
+**1. In-sample rank does not predict out-of-sample rank.** Mean rank information
+coefficient **−0.097**, with fold-to-fold values swinging from −0.71 to +0.22 —
+there is no stable relationship, and the average is on the wrong side of zero.
+
+**2. The train winner usually finishes *below* the median.** Its OOS ranks were
+16, 15, 10, 8, 8, 9 of 18 — top-half in exactly 3 of 6 folds, which is chance.
+Every fold's winner was selected on a Sharpe between +0.18 and +0.95, and five of
+six delivered a worse number the following year.
+
+**3. Selecting costs money relative to not selecting.** The search produced
+−0.44 where blind equal-weighting produced −0.18. This is the predictable
+arithmetic of choosing a maximum from a noisy set: you systematically pick the
+config whose noise was largest that window, so you pay for the upside you already
+collected in the sample.
+
+Note also that `EURUSD/1d meanrev_20` — the whole-decade winner from the gate
+above — was the train winner in only 2 of 6 folds, and earned +0.12 and +0.08 in
+those. Even the surviving 0.21 is a decade-average that no sub-period reliably
+owned.
+
+Why there is no purging or embargo here, which is deliberate: the signals are
+fixed rules and nothing is fitted, so a position at the start of a test window
+depending on train-window prices is ordinary causality, not leakage. Adding an
+embargo "because walk-forward has one" would only discard data. What *does* need
+protecting is the selection step, so train and test windows are disjoint and the
+engine is run once over the full series with the return ledger sliced — otherwise
+the boundary bar gets charged its turnover twice. `tests/test_walkforward.py`
+plants a regime flip and asserts the honest fold picks the config that loses
+out of sample; a peeking implementation would score a comfortable positive
+number there.
+
 ## A bug this pass caught
 
 The first run scored **8/18 survivors with a best net Sharpe of 0.47**
@@ -141,16 +198,27 @@ checking pip conventions before trusting any cross-currency cost column.
   moot** — remittances dominate flow, onshore rupee is hedging-only since the
   April 2025 ETCD change, and LRS excludes margin forex. Its +0.07 is reported
   for completeness, not as a candidate.
-- **No walk-forward or purged CV yet**, so nothing here has been tested for
-  regime stability out of sample. Given that the in-sample winner is already
-  inside the noise band, that test is expected to confirm, not rescue.
+- **Out-of-sample stability is now measured, and it is bad** — see the
+  walk-forward section. In-sample rank carries no information about next-year
+  rank, so a longer history would sharpen the estimate of nothing.
 
 ## Decision
 
 Do not proceed to signal expansion, live broker wiring, or Layer A thesis
-generation on the strength of these numbers. Per the review: no more pairs or
-signals to chase survivors — that raises the trial count and moves the null
-threshold, which is the failure mode this whole gate exists to catch.
+generation on the strength of these numbers. Three independent gates agree:
+the winner's confidence interval straddles zero, the family-wise permutation test
+rejects it at p = 1.00, and out-of-sample selection has negative rank
+information. Per the review: no more pairs or signals to chase survivors — that
+raises the trial count and moves the null threshold, which is the failure mode
+this whole gate exists to catch.
 
 What a stage 2 would need is a *data* upgrade (tick or hourly broker data with
-real spreads and roll history), not a *model* upgrade.
+real spreads and roll history), not a *model* upgrade. Given the walk-forward
+result, the burden of proof is now on the data: a new feed has to show a signal
+that survives a permutation gate *and* a selection procedure that beats
+equal-weighting out of sample.
+
+The remaining known defect worth fixing for its own sake is Layer D's silent
+zero on non-USD quotes. Registering `USD/JPY`, `USD/CHF` and `USD/INR` rate
+instruments is an engine fix so the pipeline stops emitting a number that looks
+like a flat result, not a step toward reviving these strategies.

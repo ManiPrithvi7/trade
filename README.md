@@ -38,6 +38,7 @@ src/fxbot/
     engine.py          lag + explicit cost ledger (Layer B)
     configs.py         the 18-configuration set, shared by all stage-1 scripts
     stats.py           Sharpe SE, expected-max, max-T permutation, block bootstrap
+    walkforward.py     rolling train/test split, scores the selection procedure
   research/
     thesis.py          schema that forces an invalidation level
     llm.py             OpenAI-compatible client, temperature 0
@@ -51,11 +52,13 @@ scripts/
   run_baselines.py     gross vs net, writes reports/baselines.csv
   run_null.py          best-of-18 vs the permutation null  <- the gate
   run_sensitivity.py   which cost assumption breaks the winner
+  run_walkforward.py   pick on train, trade on test, score the picker
   run_layer_d.py       re-runs survivors through Nautilus
   run_calibration.py   score the thesis ledger
 tests/
   test_engine.py       lookahead, costs, validation, thesis resolution
   test_stats.py        null calibration, power, degenerate-null regression
+  test_walkforward.py  no peeking, planted edge, disjoint windows
   test_nautilus.py     Layer D runs, lags, and charges
 RESULTS.md             stage-1 numbers, tables and the decision
 ```
@@ -78,8 +81,11 @@ uv run python scripts/run_baselines.py
 # 3b. is the winner better than noise's winner? (the actual gate)
 uv run python scripts/run_null.py --draws 2000
 
-# 3c. which cost assumption is the strategy really betting on?
+# 3c. which cost assumption breaks the winner?
 uv run python scripts/run_sensitivity.py
+
+# 3d. does picking on in-sample Sharpe transfer out of sample?
+uv run python scripts/run_walkforward.py --train 3 --test 1
 
 # 4. event-driven re-check of the survivors:
 uv run python scripts/run_layer_d.py
@@ -119,6 +125,13 @@ costs the winner 0.12 Sharpe; doubling the assumed swap costs 0.13 and flips fiv
 of six negative. Long-hold signals pay spread once and carry every day, so the
 estimate that actually decides the result is the swap series — which is exactly
 the one ECB fixings say nothing about.
+
+**And the search itself does not transfer.** Rolling 3y train / 1y test across 6
+folds: the config picked as best-on-train has rank correlation **−0.10** with its
+next-year result, lands in the out-of-sample top half in 50% of folds (chance),
+and the pick-best procedure scores **−0.44** pooled out-of-sample against
+**−0.18** for blind equal-weighting. Selecting on in-sample Sharpe was worse than
+not selecting, which no amount of additional history fixes.
 
 One bug is worth knowing about because it would have been invisible: JPY-quoted
 pairs defaulting to a 0.0001 pip made their spread cost ~1e-6 of notional, which
@@ -186,11 +199,12 @@ currency for the same reason — adding the raw doubles is meaningless.
 | JPY-quoted pairs are charged a real spread | tested (regression) |
 | Thesis resolution is first-touch, not editorial | tested |
 | Data validation rejects bad candles | tested |
-| Layer D runs, lags, and charges | tested, 24/24 passing |
+| Layer D runs, lags, and charges | tested, 28/28 passing |
 | The permutation null is non-degenerate | tested (regression — rolling positions, not net returns) |
 | FWER test neither over- nor under-declares | calibrated on 5×18 noise replicates + a planted edge |
 | FRED + ECB feeds work from this host | verified live 2026-12-15 |
 | **Any signal has edge net of costs** | **rejected** — best Sharpe 0.21 over 18 tries, family-wise p = 1.00 |
+| Selection transfers out of sample | **tested and rejected** — rank IC −0.10, walk-forward OOS Sharpe −0.44 |
+| Walk-forward does not peek at the test window | tested (planted regime flip must lose out of sample) |
 | Which cost assumption the survivors depend on | measured: swap, not spread (2× swap flips 5 of 6 negative) |
-| Results hold out of sample | **not tested** — no walk-forward yet; the gate already rejects in-sample |
 | The LLM layer adds calibration value | **not established** — Layer A is scaffolded, unrun |
