@@ -6,7 +6,7 @@ __pycache__/
 data/raw/*
 data/parquet/*
 data/theses.jsonl
-reports/
+reports/*
 .env
 !data/raw/.gitkeep
 !data/parquet/.gitkeep
