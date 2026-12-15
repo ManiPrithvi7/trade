@@ -8,6 +8,7 @@ uv run python scripts/run_baselines.py
 uv run python scripts/run_null.py --draws 2000
 uv run python scripts/run_sensitivity.py
 uv run python scripts/run_walkforward.py --train 3 --test 1
+uv run python scripts/run_layer_d.py
 ```
 
 ## Verdict
