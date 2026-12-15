@@ -44,13 +44,13 @@ def main() -> int:
         f"{len(res.folds)} folds over {span:.1f} years ==="
     )
     print(f"{'fold':>4}  {'train window':<21} {'chosen':<26} {'in-shp':>7} {'oos-shp':>8} "
-          f"{'oos ret':>8} {'oos rank':>9} {'rank IC':>7}")
+          f"{'eqw-shp':>8} {'oos ret':>8} {'oos rank':>9} {'rank IC':>7}")
     for f in res.folds:
         window = f"{f.train_start.date()} .. {f.train_end.date()}"
         print(
             f"{f.n:>4}  {window:<21} {f.chosen:<26} {f.train_sharpe:>+7.3f} "
-            f"{f.oos_sharpe:>+8.3f} {f.oos_total_return:>+7.1%} {f.oos_rank:>4}/{f.n_configs:<4} "
-            f"{f.rank_ic:>+7.2f}"
+            f"{f.oos_sharpe:>+8.3f} {f.eq_sharpe:>+8.3f} {f.oos_total_return:>+7.1%} "
+            f"{f.oos_rank:>4}/{f.n_configs:<4} {f.rank_ic:>+7.2f}"
         )
 
     sel = sharpe(res.oos_selected)
@@ -66,14 +66,25 @@ def main() -> int:
     )
     print(f"train winner in the OOS top half : {res.selected_hit_rate:.0%} of folds")
 
+    delta = pd.Series([f.oos_sharpe - f.eq_sharpe for f in res.folds])
+    wins = int((delta > 0).sum())
+    t_stat = delta.mean() / (delta.std(ddof=1) / len(delta) ** 0.5)
+    print(
+        f"selected minus equal-weight, per fold : mean {delta.mean():+.3f}, "
+        f"median {delta.median():+.3f}, {wins}/{len(delta)} folds ahead"
+        f"\n  paired t = {t_stat:+.2f} on {len(delta) - 1} df — too few folds to call the "
+        f"gap either way"
+    )
+
     distinct = pd.Series([f.chosen for f in res.folds]).value_counts()
     print(f"configs the search kept choosing : "
           f"{', '.join(f'{k} x{v}' for k, v in distinct.items())}")
 
     verdict = (
         "selection carries information"
-        if res.mean_rank_ic > 0.15
-        else "selection is noise — in-sample rank does not predict out-of-sample rank"
+        if res.mean_rank_ic > 0.15 and sel > eq
+        else "selection is noise — in-sample rank neither predicts out-of-sample "
+        "rank nor reliably beats weighting everything the same"
     )
     print(f"\nVERDICT: {verdict}")
 

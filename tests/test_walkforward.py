@@ -79,6 +79,12 @@ def test_persistent_edge_survives_the_split():
     assert all(f.chosen == "TEST/1d edge" for f in res.folds), [f.chosen for f in res.folds]
     assert all(f.oos_rank == 1 for f in res.folds)
     assert float(sharpe(res.oos_selected)) > 1.0
+    # The control blends the edge with three noise siblings, so it must lag the
+    # pick here. If eq_sharpe ever equals oos_sharpe this fails, which is the guard
+    # against the control column silently copying the selected one.
+    assert all(f.eq_sharpe < f.oos_sharpe for f in res.folds), [
+        (f.eq_sharpe, f.oos_sharpe) for f in res.folds
+    ]
 
 
 def test_train_window_advances_by_exactly_one_test_step():

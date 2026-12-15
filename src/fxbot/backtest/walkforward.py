@@ -36,6 +36,7 @@ class Fold:
     chosen: str
     train_sharpe: float
     oos_sharpe: float
+    eq_sharpe: float  # no-selection control over the same test window
     oos_total_return: float
     oos_rank: int  # rank of the train winner among all configs in the test window
     n_configs: int
@@ -124,6 +125,7 @@ def walk_forward(
         chosen = str(train_s.idxmax())
 
         oos = test[chosen]
+        eq = test.mean(axis=1)
         ranked = test_s.rank(ascending=False, method="min")
         folds.append(
             Fold(
@@ -134,6 +136,7 @@ def walk_forward(
                 chosen=chosen,
                 train_sharpe=float(train_s[chosen]),
                 oos_sharpe=float(test_s[chosen]),
+                eq_sharpe=float(sharpe(eq)),
                 oos_total_return=float((1.0 + oos).prod() - 1.0),
                 oos_rank=int(ranked[chosen]),
                 n_configs=len(test_s),
