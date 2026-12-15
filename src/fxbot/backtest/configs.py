@@ -1,11 +1,12 @@
 """One definition of "the 18 configurations", shared by every stage-1 script.
 
-run_baselines, run_null and run_sensitivity must test the same set or the
-multiple-testing correction is meaningless. Keeping the enumeration in one place
-also makes the effective-trial count inspectable: these configs are *not*
-independent — three signals share a pair's return series, and momentum_90 /
-momentum_200 on one pair are heavily correlated. That is why the max-T
-permutation, not sqrt(2 ln N), is the gate.
+run_baselines, run_null, run_sensitivity, run_walkforward and run_layer_d all
+come through here. They must, or the multiple-testing correction is meaningless:
+the trial count it corrects has to be the trial count actually run. Keeping the
+enumeration in one place also makes the effective-trial count inspectable — these
+configs are *not* independent, three signals share a pair's return series and
+momentum_90 / momentum_200 on one pair are heavily correlated. That is why the
+max-T permutation, not sqrt(2 ln N), is the gate.
 """
 
 from __future__ import annotations
@@ -68,15 +69,11 @@ def to_permutation_inputs(configs: list[ConfigRun]) -> dict[str, "ConfigSeries"]
     return out
 
 
-def iter_configs(
-    store: BarStore | None = None, *, symbol_filter: str | None = None
-) -> list[ConfigRun]:
+def iter_configs(store: BarStore | None = None) -> list[ConfigRun]:
     store = store or BarStore()
     out: list[ConfigRun] = []
     for name in store.list():
         symbol, timeframe, source = name.rsplit("_", 2)
-        if symbol_filter and symbol.upper() != symbol_filter.upper():
-            continue
         bars = store.read(Instrument(symbol, timeframe, source))
         if bars is None or len(bars) < MIN_BARS:
             continue

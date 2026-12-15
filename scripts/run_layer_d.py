@@ -18,18 +18,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from fxbot.backtest.configs import SIGNALS  # noqa: E402
 from fxbot.config import REPORTS_DIR  # noqa: E402
 from fxbot.data.costs import DEFAULT_PAIRS, default_costs  # noqa: E402
 from fxbot.data.schema import Instrument  # noqa: E402
 from fxbot.data.store import BarStore  # noqa: E402
 from fxbot.execution.nautilus_backtest import run_nautilus_backtest  # noqa: E402
-from fxbot.signals.library import mean_reversion, momentum  # noqa: E402
-
-BUILDERS = {
-    "momentum_90": lambda c: momentum(c, 90),
-    "momentum_200": lambda c: momentum(c, 200),
-    "meanrev_20": lambda c: mean_reversion(c, 20),
-}
 
 
 def _load_rate(store: BarStore, pair: str) -> pd.Series | None:
@@ -73,7 +67,7 @@ def main() -> int:
         match = next(
             (k for k in store.list() if k.rsplit("_", 2)[0].upper() == symbol.upper()), None
         )
-        if match is None or signal not in BUILDERS:
+        if match is None or signal not in SIGNALS:
             continue
         inst = Instrument(*match.rsplit("_", 2))
         bars = store.read(inst)
@@ -83,7 +77,7 @@ def main() -> int:
             continue
         base, quote = symbol[:3], symbol[3:]
         # Unlagged on purpose — run_nautilus_backtest applies the one-bar lag.
-        target = BUILDERS[signal](close).clip(-1, 1) * args.lots
+        target = SIGNALS[signal](close).clip(-1, 1) * args.lots
         costs = DEFAULT_PAIRS.get(symbol, default_costs(symbol))
         rate = None
         if quote != "USD":

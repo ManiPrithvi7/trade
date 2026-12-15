@@ -137,6 +137,16 @@ def test_bootstrap_ci_brackets_point_estimate(daily_index):
     assert (ci["ci_high"] - ci["ci_low"]) > 0.5 * naive_width
 
 
+def test_documented_trial_count_is_a_deliberate_choice():
+    """Tripwire, not a tautology. RESULTS.md quotes a family-wise correction over
+    18 configurations = 6 pairs x these 3 signals. Editing SIGNALS changes the
+    null threshold, which silently invalidates every p-value already published, so
+    it has to be a decision someone makes here rather than an accident elsewhere."""
+    from fxbot.backtest.configs import SIGNALS
+
+    assert set(SIGNALS) == {"momentum_90", "momentum_200", "meanrev_20"}
+
+
 def test_rejects_misaligned_lengths():
     a = _cfg(np.zeros(100), np.zeros(100))
     b = _cfg(np.zeros(90), np.zeros(90))
