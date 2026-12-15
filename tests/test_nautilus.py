@@ -100,3 +100,50 @@ def test_costs_reduce_final_balance(synthetic_daily):
     )
     paid = run_nautilus_backtest(bars, targets, DEFAULT_PAIRS["EURUSD"])
     assert _commission_total(paid) > _commission_total(free)
+
+
+def _positions(rows: list[tuple[str, str]]) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-02", periods=len(rows), freq="B", tz="UTC")
+    return pd.DataFrame({"realized_pnl": [pnl for pnl, _ in rows], "ts_closed": idx})
+
+
+def _rate(code: str, value: float) -> pd.Series:
+    idx = pd.date_range("2024-01-01", periods=10, freq="B", tz="UTC")
+    return pd.Series([value] * len(idx), index=idx, name=code)
+
+
+def test_converts_quote_currency_pnl_to_usd():
+    from fxbot.execution.nautilus_backtest import convert_realized_pnl
+
+    # The nautilus positions report hands realised P&L back as "<amount> <CCY>".
+    pnl, by_ccy = convert_realized_pnl(_positions([("150000 JPY", "")]), _rate("JPY", 150.0))
+    assert pnl == pytest.approx(1000.0)
+    assert by_ccy == {"JPY": 150000.0}
+
+
+def test_unconvertible_currency_is_none_not_zero():
+    """The defect this exists to stop: a USD base account reports a flat balance
+    for a JPY-quoted position, and 0.00 reads as 'the strategy did nothing'."""
+    from fxbot.execution.nautilus_backtest import convert_realized_pnl
+
+    pnl, by_ccy = convert_realized_pnl(_positions([("150000 JPY", "")]), None)
+    assert pnl is None
+    assert by_ccy == {"JPY": 150000.0}
+
+
+def test_mixed_usd_and_quote_settlement_sums_correctly():
+    from fxbot.execution.nautilus_backtest import convert_realized_pnl
+
+    positions = pd.concat(
+        [_positions([("500 USD", "")]), _positions([("300 CHF", "")])], ignore_index=True
+    )
+    pnl, by_ccy = convert_realized_pnl(positions, _rate("CHF", 0.9))
+    assert pnl == pytest.approx(500.0 + 300.0 / 0.9)
+    assert by_ccy == {"USD": 500.0, "CHF": 300.0}
+
+
+def test_unparsable_pnl_is_flagged_not_dropped():
+    from fxbot.execution.nautilus_backtest import convert_realized_pnl
+
+    pnl, _ = convert_realized_pnl(_positions([("not-a-number JPY", "")]), _rate("JPY", 150.0))
+    assert pnl is None

@@ -167,6 +167,30 @@ plants a regime flip and asserts the honest fold picks the config that loses
 out of sample; a peeking implementation would score a comfortable positive
 number there.
 
+## Layer D — the event-driven engine reproduces the same sign
+
+`scripts/run_layer_d.py`, 100,000 USD base account, 1 lot per unit of target
+position, 50 ms latency, fees folded into the taker side:
+
+| config | Layer B net Sharpe | orders | fills | net P&L (USD) | return | pnl_source |
+|---|---|---|---|---|---|---|
+| USDCHF/1d momentum_200 | 0.19 | 95 | 94 | +24,024 | +24.0% | converted_positions |
+| EURJPY/1d momentum_200 | 0.13 | 55 | 54 | +9,311 | +9.3% | converted_positions |
+| USDINR/1d momentum_200 | 0.07 | 48 | 47 | +7,371 | +7.4% | converted_positions |
+| EURUSD/1d meanrev_20 | 0.21 | 516 | 516 | +4,596 | +4.6% | account |
+| GBPUSD/1d meanrev_20 | 0.10 | 528 | 528 | +2,877 | +2.9% | account |
+
+Three of these were blank before the currency fix, so this is the first time all
+five survivors have been comparable. The magnitudes are consistent with the
+Layer B net returns rather than contradicting them, which is the point of running
+the second engine at all.
+
+Read it as a plumbing check, not as a performance figure: 1 lot is fixed notional
+rather than volatility-scaled, the half-spread is charged as a taker fee because
+ECB data has no bid/ask, and the engine sees no intraday path so nothing can be
+stopped out. It is an upper bound on what Layer B's ledger would have kept, sitting
+on top of configurations the permutation gate already rejected.
+
 ## A bug this pass caught
 
 The first run scored **8/18 survivors with a best net Sharpe of 0.47**
@@ -187,13 +211,16 @@ checking pip conventions before trusting any cross-currency cost column.
 - **The swap model is an approximation** — annualised bps on the held side,
   accrued per calendar bar, no broker roll schedule, no weekend convention.
   The table above shows this is the assumption the results actually rest on.
-- **Layer D cannot value four of six pairs.** A USD base account with only the
-  EUR-cross instrument registered has no conversion rate for JPY/CHF/INR
-  P&L, so `net_pnl_usd` reads exactly 0.00 rather than failing loudly.
-  `pnl_comparable` now flags it and `run_layer_d.py` prints a warning naming the
-  affected rows. Registering `USD/JPY`, `USD/CHF`, `USD/INR` rate instruments is
-  the fix, and it is deliberately sequenced *after* the statistical verdict, so
-  an engine-capability gap does not get mistaken for a trading result.
+- **Layer D could not value non-USD quotes, and now can — by hand.** A USD base
+  account in Nautilus 1.231 has no conversion path for a JPY/CHF/INR settlement:
+  the account report keeps printing the starting balance, so `net_pnl_usd` read a
+  flat 0.00 for three of five survivors while 94, 54 and 47 fills had genuinely
+  occurred. `convert_realized_pnl()` now takes realised P&L from the *positions*
+  report and divides by the cached USD/<quote> fixing on the day each position
+  closed, and every row carries a `pnl_source` of `account`,
+  `converted_positions` or `unavailable` — the last being a missing input, never
+  a flat result. Both legs of that division are still daily ECB reference rates,
+  so it is a mark, not an executable conversion.
 - **USDINR trades under an RBI regime that makes the retail-momentum premise
   moot** — remittances dominate flow, onshore rupee is hedging-only since the
   April 2025 ETCD change, and LRS excludes margin forex. Its +0.07 is reported
@@ -218,7 +245,9 @@ result, the burden of proof is now on the data: a new feed has to show a signal
 that survives a permutation gate *and* a selection procedure that beats
 equal-weighting out of sample.
 
-The remaining known defect worth fixing for its own sake is Layer D's silent
-zero on non-USD quotes. Registering `USD/JPY`, `USD/CHF` and `USD/INR` rate
-instruments is an engine fix so the pipeline stops emitting a number that looks
-like a flat result, not a step toward reviving these strategies.
+Layer D's silent zero on non-USD quotes is now fixed, so the pipeline no longer
+emits a number that looks like a flat result when it is really an unconverted
+one. Nothing else in stage 1 is blocked on engine capability: what remains blocked
+is data, and the walk-forward result says a new feed has to clear a higher bar than
+"more history" — it has to produce a signal that survives the permutation gate and
+a selection rule that beats equal-weighting out of sample.

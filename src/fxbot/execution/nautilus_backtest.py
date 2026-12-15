@@ -190,6 +190,68 @@ def to_bars(bars: pd.DataFrame, bar_type: BarType, price_precision: int = 5) -> 
     return out
 
 
+def _money(value: object) -> tuple[float, str] | None:
+    """The positions report returns realised P&L as a string like '-1222 JPY',
+    while order objects carry Money. Accept both, reject nothing silently."""
+    if isinstance(value, str):
+        amount, _, code = value.rpartition(" ")
+        try:
+            return float(amount), code.strip() or "USD"
+        except ValueError:
+            return None
+    as_double = getattr(value, "as_double", None)
+    if as_double is None:
+        return None
+    currency = getattr(getattr(value, "currency", None), "code", None)
+    return float(as_double()), currency or "USD"
+
+
+def convert_realized_pnl(
+    positions: pd.DataFrame, quote_rate: pd.Series | None
+) -> tuple[float | None, dict[str, float]]:
+    """Realised P&L expressed in the account's USD, plus the raw per-currency sum.
+
+    Nautilus leaves a USD base account untouched when a position settles in a
+    currency it has no conversion path for, so the account report keeps reading
+    the starting balance and `net_pnl_usd` comes out as a misleading 0.00. The
+    positions report does carry the P&L in the quote currency, so it is
+    convertible here by hand: `quote_rate` is the USD/<quote> daily series
+    (quote units per USD) and each position is marked at the rate in force when
+    it closed.
+
+    Returns (pnl_usd or None if anything went unvalued, per-currency totals).
+    """
+    by_ccy: dict[str, float] = {}
+    converted = 0.0
+    missing: list[str] = []
+    for _, row in positions.iterrows():
+        parsed = _money(row.get("realized_pnl"))
+        if parsed is None:
+            missing.append("unparsed")
+            continue
+        amount, code = parsed
+        by_ccy[code] = by_ccy.get(code, 0.0) + amount
+        if code == "USD":
+            converted += amount
+        elif quote_rate is None or quote_rate.name != code:
+            missing.append(code)
+        else:
+            stamp = row.get("ts_closed")
+            if pd.isna(stamp):
+                stamp = row.get("ts_last")
+            ts = pd.Timestamp(stamp)
+            if ts.tzinfo is None:
+                ts = ts.tz_localize("UTC")  # nautilus stamps are ns since epoch, UTC
+            px = float(quote_rate.asof(ts)) if pd.notna(ts) else float("nan")
+            if not pd.notna(px) or px == 0:
+                missing.append(code)
+            else:
+                converted += amount / px
+    if missing:
+        return None, by_ccy
+    return converted, by_ccy
+
+
 def run_nautilus_backtest(
     bars: pd.DataFrame,
     desired_lots: pd.Series,
@@ -198,6 +260,7 @@ def run_nautilus_backtest(
     base: str = "EUR",
     quote: str = "USD",
     lag: int = 1,
+    quote_rate: pd.Series | None = None,
 ) -> dict[str, float]:
     """Realized P&L and cost totals from the nautilus report.
 
@@ -208,6 +271,10 @@ def run_nautilus_backtest(
 
     `base`/`quote` must match the bars you pass in. Feeding a JPY-quoted series
     into an EUR/USD instrument produced 1700% "returns" in testing.
+
+    `quote_rate` is the USD/<quote> daily series for a non-USD quote — without it
+    `net_pnl_usd` is None rather than a flattering zero. See
+    `convert_realized_pnl`.
     """
     base_ccy, quote_ccy = _currency(base), _currency(quote)
     instrument_id = InstrumentId(Symbol(f"{base}/{quote}"), BACKTEST_VENUE)
@@ -248,10 +315,24 @@ def run_nautilus_backtest(
     final_total = (
         float(account_report["total"].iloc[-1]) if len(account_report) else float("nan")
     )
+    positions_report = engine.trader.generate_positions_report()
+    converted_pnl, pnl_by_ccy = convert_realized_pnl(
+        positions_report, quote_rate if quote != "USD" else None
+    )
+    account_pnl = final_total - STARTING_BALANCE_USD
 
     result = {
         "final_balance_usd": final_total,
-        "net_pnl_usd": final_total - STARTING_BALANCE_USD,
+        # For a USD-quoted pair the account report is authoritative. For any
+        # other quote it never moved, so reporting its delta would be reporting
+        # zero, which is an engine artefact rather than a result.
+        "net_pnl_usd": account_pnl if quote == "USD" else converted_pnl,
+        "pnl_source": (
+            "account"
+            if quote == "USD"
+            else ("converted_positions" if converted_pnl is not None else "unavailable")
+        ),
+        "pnl_by_currency": pnl_by_ccy,
         "orders": int(len(engine.cache.orders())),
         "fills": int(len(fills)),
         "commissions_by_currency": commissions_by_ccy,

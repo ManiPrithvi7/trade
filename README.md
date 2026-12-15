@@ -162,11 +162,23 @@ be wrong.
 
 ## Layer D caveat
 
-`run_layer_d.py` reports `pnl_comparable=False` for any pair whose quote
-currency is not USD. A USD base account cannot value a JPY/CHF/INR balance
-without the corresponding rate instruments registered, so Nautilus leaves the
-total untouched and the P&L reads a misleading `0.00`. Commission is reported per
-currency for the same reason — adding the raw doubles is meaningless.
+Nautilus 1.231 gives a USD base account no conversion path for a JPY/CHF/INR
+settlement. It does not error — the account report keeps printing the starting
+balance, so `net_pnl_usd` reads a flattering, meaningless `0.00` while the orders
+and fills underneath are real.
+
+`convert_realized_pnl()` works around it: realised P&L comes from the *positions*
+report and is divided by the cached USD/<quote> fixing on the day each position
+closed. Every row carries `pnl_source`:
+
+| value | meaning |
+|---|---|
+| `account` | quote is USD, the engine's own number |
+| `converted_positions` | hand-converted; both legs are daily ECB fixings, so it is a mark, not an executable conversion |
+| `unavailable` | no rate series cached — a missing input, never a flat result |
+
+Commission stays grouped per currency for the same reason — adding a JPY and a
+USD double together is meaningless.
 
 ## Constraints
 
@@ -199,7 +211,8 @@ currency for the same reason — adding the raw doubles is meaningless.
 | JPY-quoted pairs are charged a real spread | tested (regression) |
 | Thesis resolution is first-touch, not editorial | tested |
 | Data validation rejects bad candles | tested |
-| Layer D runs, lags, and charges | tested, 28/28 passing |
+| Layer D runs, lags, and charges | tested, 32/32 passing |
+| Layer D never reports an unconverted quote as a flat 0.00 | tested — returns None, and `pnl_source` names the reason |
 | The permutation null is non-degenerate | tested (regression — rolling positions, not net returns) |
 | FWER test neither over- nor under-declares | calibrated on 5×18 noise replicates + a planted edge |
 | FRED + ECB feeds work from this host | verified live 2026-12-15 |
