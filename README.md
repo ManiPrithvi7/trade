@@ -67,7 +67,7 @@ RESULTS.md             stage-1 numbers, tables and the decision
 
 ```bash
 uv sync
-uv run pytest -q                     # correctness of lag, costs, resolution
+uv run pytest -q                     # 33 tests: lag, costs, null calibration, no-peeking
 
 # 1. real daily FX (works, no key) then:
 uv run python scripts/build_dataset.py --years 10
@@ -109,9 +109,10 @@ EURJPY/1d momentum_200          0.38        0.13      54      0.201
   ... 13 more rows, mostly negative net
 ```
 
-**5 of 18 survive costs, and the best net Sharpe is 0.21 — which the
-family-wise permutation test rejects at p = 1.00.** Mean reversion lost 48% of
-its gross Sharpe to costs; USDINR momentum lost 85%.
+**5 of 18 survive costs, and the best net Sharpe is 0.21 — a number the
+family-wise permutation test cannot separate from noise. It sits below all 2000
+null draws, so the reported p saturates at its ceiling of 1.00.** Mean reversion
+lost 48% of its gross Sharpe to costs; USDINR momentum lost 85%.
 
 The gate is `run_null.py`, not the table above. A single 10-year Sharpe has
 SE ≈ 0.32, and *best-of-18* is a second problem on top: under iid Gaussian noise
@@ -127,11 +128,13 @@ estimate that actually decides the result is the swap series — which is exactl
 the one ECB fixings say nothing about.
 
 **And the search itself does not transfer.** Rolling 3y train / 1y test across 6
-folds: the config picked as best-on-train has rank correlation **−0.10** with its
-next-year result, lands in the out-of-sample top half in 50% of folds (chance),
-and the pick-best procedure scores **−0.44** pooled out-of-sample against
-**−0.18** for blind equal-weighting. Selecting on in-sample Sharpe was worse than
-not selecting, which no amount of additional history fixes.
+folds: all six train winners scored worse out of sample than in, the picked config
+has rank correlation **−0.10** with its next-year result, and pooled out-of-sample
+the pick-best procedure scores **−0.44** against **−0.18** for blind
+equal-weighting. Per fold it won 3 and lost 3, so this is *no demonstrated value*
+rather than measured harm — but a selection rule has to earn its complexity by
+beating the simplest alternative, and six consecutive years is not a year or two of
+bad luck.
 
 One bug is worth knowing about because it would have been invisible: JPY-quoted
 pairs defaulting to a 0.0001 pip made their spread cost ~1e-6 of notional, which
@@ -152,9 +155,11 @@ Free intraday FX history is rate-limited from many hosts. Verified on this box
 | TradingView MCP | ⚠️ snap fails GL init, CDP hangs | ≤500 bars OHLC |
 
 TradingView is capped at 500 bars and only returns what the loaded chart has, so
-it cannot bootstrap history. **ECB reference rates are the working feed**, with
-the caveat that they are a once-a-day fixing: no intraday path, so any strategy
-whose edge depends on touching a level intra-bar is invalid on this data.
+it cannot bootstrap history. **ECB reference rates are the working feed** — and
+they are a *reference* rate: one fixing a day at 14:15 CET, no bid/ask, no
+intraday path. Signals computed on them cannot be assumed executable at them, so
+this whole stage is a hypothesis screen rather than a backtest. Any edge that
+depends on touching a level intra-bar is simply invalid on this data.
 
 Dukascopy is the only source with a true bid/ask series. Without it you are
 trusting the spread constant in `costs.py`, which is the number most likely to
@@ -211,13 +216,13 @@ USD double together is meaningless.
 | JPY-quoted pairs are charged a real spread | tested (regression) |
 | Thesis resolution is first-touch, not editorial | tested |
 | Data validation rejects bad candles | tested |
-| Layer D runs, lags, and charges | tested, 32/32 passing |
+| Layer D runs, lags, and charges | tested in `tests/test_nautilus.py` |
 | Layer D never reports an unconverted quote as a flat 0.00 | tested — returns None, and `pnl_source` names the reason |
 | The permutation null is non-degenerate | tested (regression — rolling positions, not net returns) |
 | FWER test neither over- nor under-declares | calibrated on 5×18 noise replicates + a planted edge |
 | FRED + ECB feeds work from this host | verified live 2026-12-15 |
-| **Any signal has edge net of costs** | **rejected** — best Sharpe 0.21 over 18 tries, family-wise p = 1.00 |
-| Selection transfers out of sample | **tested and rejected** — rank IC −0.10, walk-forward OOS Sharpe −0.44 |
+| **Any signal has edge net of costs** | **rejected** — best Sharpe 0.21 over 18 tries, below all 2000 permutation null draws |
+| Selection transfers out of sample | **no evidence that it does** — 6/6 train winners worse OOS than in; pick-best −0.44 vs equal-weight −0.18 pooled (paired t −0.46, 5 df) |
 | Walk-forward does not peek at the test window | tested (planted regime flip must lose out of sample) |
 | Which cost assumption the survivors depend on | measured: swap, not spread (2× swap flips 5 of 6 negative) |
 | The LLM layer adds calibration value | **not established** — Layer A is scaffolded, unrun |

@@ -15,11 +15,39 @@ uv run python scripts/run_layer_d.py
 
 **No edge. Stage 1 closes here.** The best of 18 configurations nets Sharpe
 **+0.21** over 10.1 years, and the family-wise permutation test gives it
-**p = 1.00**. This is not a near-miss; it is well inside the range a pure-noise
-search produces. The rolling walk-forward then settles the procedural question:
-selecting on in-sample Sharpe has rank correlation **−0.10** with next-year
-results and loses to blind equal-weighting, **−0.44 vs −0.18** pooled
-out-of-sample.
+**p = 1.00** — the test's ceiling, reached because the observed statistic sits
+below *every* null draw ([what that does and does not mean](#what-p--100-does-and-does-not-mean)).
+The rolling walk-forward then settles the procedural question: selecting on
+in-sample Sharpe has rank correlation **−0.10** with next-year results and pooled
+**−0.44** out-of-sample against **−0.18** for blind equal-weighting. The search
+bought nothing.
+
+### What p = 1.00 does and does not mean
+
+It is a saturated value, not a probability. `p_fwer` is
+`(#{draws whose best-of-18 ≥ observed} + 1) / (n_draws + 1)`, so it cannot exceed
+1.00 and cannot fall below 1/2001 at 2000 draws. Reading "1.00" as
+"100% chance of no edge" is wrong in both directions — it is a resolution
+limit, not a posterior.
+
+What the distribution actually shows is stronger than the ceiling suggests:
+
+| permutation null, best-of-18 | value |
+|---|---|
+| minimum over 2000 draws | **0.397** |
+| 1st percentile | 0.542 |
+| median | 0.888 |
+| 95th percentile | 1.316 |
+| maximum | 3.644 |
+| observed winner | **+0.212** |
+
+The observed statistic is below the **minimum** across all 2000 draws, at the 0.0
+percentile of the null distribution — not merely below its median. The
+uncontested version of the claim in one sentence: *the best configuration this
+search could find is worse than the worst outcome a cut-off-the-links shuffle
+produced in 2000 tries.* The marginal (uncorrected) p of 0.56 for the same
+config says the individual result is unremarkable even before multiplicity is
+considered.
 
 ## What was run
 
@@ -28,7 +56,8 @@ out-of-sample.
   2016-12-16 → 2026-12-14 (10.1 years).
 - **Signals**: `momentum_90`, `momentum_200` (12-1 skip-1 style), `meanrev_20`
   (20-day z-score fade). 6 pairs × 3 signals = **18 configurations**, one
-  definition shared by all three scripts (`src/fxbot/backtest/configs.py`).
+  definition shared by all five stage-1 scripts
+  (`src/fxbot/backtest/configs.py`).
 - **Costs**: half-spread per unit turnover + per-day swap on the held side
   (`src/fxbot/data/costs.py`), positions lagged one bar by the engine.
 
@@ -53,6 +82,7 @@ Best observed net Sharpe **+0.212** (`EURUSD/1d meanrev_20`).
 | stationary block-bootstrap 95% CI | [−0.33, +0.79] |
 | E[max] of 18 **iid Gaussian** noise trials | ≈ 0.57 |
 | √(2 ln 18) asymptotic bound | ≈ 0.75 |
+| permutation null best-of-18: minimum | **0.40** |
 | permutation null best-of-18: median | **0.89** |
 | permutation null best-of-18: p90 / p95 / p99 | 1.17 / 1.32 / 1.57 |
 | family-wise p (the winner) | **1.0000** |
@@ -73,7 +103,10 @@ zero-cost Gaussian toy understates the noise floor by roughly 1.5× here because
 daily FX is not iid. The naive bound is the wrong referee in the optimistic
 direction, and the observed 0.21 loses to both.
 
-The permutation is the honest test, and it is not close.
+The permutation is the honest test, and it is not close. To be exact about the
+margin: the observed +0.212 sits below the **minimum** of all 2000 draws (0.397),
+so the reported p is the test's ceiling rather than a measurement — see
+[What p = 1.00 does and does not mean](#what-p--100-does-and-does-not-mean).
 
 ## Cost sensitivity — the survivors are carry-fragile, not spread-fragile
 
@@ -115,42 +148,56 @@ strategy — the winner is not significant at *any* cost multiple, including
 zero swap — but it redirects what a stage-2 data push would have to buy:
 real broker swap/roll history, not tighter spread estimates.
 
-## Walk-forward — the search is worse than not searching
+## Walk-forward — the search bought nothing
 
 Rolling 3-year train / 1-year test, 6 folds, warmup bars excluded (`scripts/run_walkforward.py`).
 
-| fold | train window | chosen on train | in-S Sharpe | OOS Sharpe | OOS rank | rank IC |
-|---|---|---|---|---|---|---|
-| 0 | 2017-09-29 → 2020-09-16 | USDINR/1d momentum_90 | +0.18 | −1.61 | 16/18 | +0.21 |
-| 1 | 2018-09-26 → 2021-09-09 | EURJPY/1d momentum_200 | +0.49 | −0.88 | 15/18 | −0.71 |
-| 2 | 2019-09-23 → 2022-08-31 | USDJPY/1d momentum_90 | +0.52 | −0.19 | 10/18 | −0.34 |
-| 3 | 2020-09-17 → 2023-08-24 | GBPUSD/1d meanrev_20 | +0.90 | −0.43 | 8/18 | −0.03 |
-| 4 | 2021-09-10 → 2024-08-20 | EURUSD/1d meanrev_20 | +0.54 | +0.12 | 8/18 | +0.08 |
-| 5 | 2022-09-01 → 2025-08-15 | EURUSD/1d meanrev_20 | +0.95 | +0.08 | 9/18 | +0.22 |
+| fold | train window | chosen on train | in-S Sharpe | OOS Sharpe | equal-weight OOS | OOS rank | rank IC |
+|---|---|---|---|---|---|---|---|
+| 0 | 2017-09-29 → 2020-09-16 | USDINR/1d momentum_90 | +0.18 | −1.61 | −0.79 | 16/18 | +0.21 |
+| 1 | 2018-09-26 → 2021-09-09 | EURJPY/1d momentum_200 | +0.49 | −0.88 | +1.33 | 15/18 | −0.71 |
+| 2 | 2019-09-23 → 2022-08-31 | USDJPY/1d momentum_90 | +0.52 | −0.19 | −0.17 | 10/18 | −0.34 |
+| 3 | 2020-09-17 → 2023-08-24 | GBPUSD/1d meanrev_20 | +0.90 | −0.43 | −1.67 | 8/18 | −0.03 |
+| 4 | 2021-09-10 → 2024-08-20 | EURUSD/1d meanrev_20 | +0.54 | +0.12 | −0.07 | 8/18 | +0.08 |
+| 5 | 2022-09-01 → 2025-08-15 | EURUSD/1d meanrev_20 | +0.95 | +0.08 | −0.23 | 9/18 | +0.22 |
 
 Pooled out-of-sample over the 6 test years:
 
-| procedure | OOS Sharpe | SE |
+| procedure | OOS Sharpe | uncertainty |
 |---|---|---|
-| pick the best-of-18 on train, trade it next year | **−0.438** | 0.427 |
-| equal-weight all 18, no selection at all | −0.177 | 0.411 |
+| pick the best-of-18 on train, trade it next year | **−0.438** | SE 0.427 |
+| equal-weight all 18, no selection at all | −0.177 | SE 0.411 |
+| selected − equal-weight | **−0.261** | paired t −0.46 on 5 df, over the 6 fold gaps |
 
-Three things to read off this, in order of how much they hurt:
+Three things to read off this, in descending order of confidence:
 
-**1. In-sample rank does not predict out-of-sample rank.** Mean rank information
-coefficient **−0.097**, with fold-to-fold values swinging from −0.71 to +0.22 —
-there is no stable relationship, and the average is on the wrong side of zero.
+**1. Every train winner did worse out of sample than in.** All six, not five:
++0.18 → −1.61, +0.49 → −0.88, +0.52 → −0.19, +0.90 → −0.43, +0.54 → +0.12,
++0.95 → +0.08. Chasing the in-sample maximum is chasing something that reverts.
 
-**2. The train winner usually finishes *below* the median.** Its OOS ranks were
-16, 15, 10, 8, 8, 9 of 18 — top-half in exactly 3 of 6 folds, which is chance.
-Every fold's winner was selected on a Sharpe between +0.18 and +0.95, and five of
-six delivered a worse number the following year.
+**2. In-sample rank carries no usable information.** Mean rank information
+coefficient **−0.097** — on the wrong side of zero, swinging from −0.71 to +0.22
+across folds. The train winner also finished in the out-of-sample top half in
+exactly 3 of 6 (ranks 16, 15, 10, 8, 8, 9 of 18), which is what chance looks like.
 
-**3. Selecting costs money relative to not selecting.** The search produced
-−0.44 where blind equal-weighting produced −0.18. This is the predictable
-arithmetic of choosing a maximum from a noisy set: you systematically pick the
-config whose noise was largest that window, so you pay for the upside you already
-collected in the sample.
+**3. Selection did not beat the control, and its misses were bigger than its
+hits.** Pooled, the picked config scored −0.44 where blind equal-weighting scored
+−0.18. Per fold the picker won 3 and lost 3 (deltas −0.82, −2.21, −0.02, +1.24,
++0.19, +0.31), the median delta is +0.08, and the mean of −0.22 has a paired
+t of −0.46. The pooled deficit is a tail effect: when the pick was wrong it was
+wrong by two Sharpe points. That is the arithmetic of choosing a maximum from a
+noisy set — you systematically pick the config whose noise was largest that window
+— and it shows up in the downside rather than the average.
+
+**Precision caveat.** Six folds is a small sample for every statistic in this
+section. The −0.10 rank IC is a mean of values spread from −0.71 to +0.22, and the
+mean fold gap of −0.22 has a paired *t* of −0.46 on 5 degrees of freedom — this
+sample cannot resolve the difference in either direction. So the section does not
+prove that searching *harms*; it shows that searching **failed to demonstrate
+value**, six years running, against the simplest possible alternative. For a gate
+that distinction does not matter — a selection rule has to earn its complexity by
+beating equal-weighting, and it did not. What is *not* supported is the stronger
+phrasing "selection is known to hurt by 0.10 of rank or 0.26 of Sharpe".
 
 Note also that `EURUSD/1d meanrev_20` — the whole-decade winner from the gate
 above — was the train winner in only 2 of 6 folds, and earned +0.12 and +0.08 in
@@ -226,29 +273,50 @@ checking pip conventions before trusting any cross-currency cost column.
   moot** — remittances dominate flow, onshore rupee is hedging-only since the
   April 2025 ETCD change, and LRS excludes margin forex. Its +0.07 is reported
   for completeness, not as a candidate.
-- **Out-of-sample stability is now measured, and it is bad** — see the
-  walk-forward section. In-sample rank carries no information about next-year
-  rank, so a longer history would sharpen the estimate of nothing.
+- **Out-of-sample stability is now measured, and selection showed no value** — see
+  the walk-forward section. All six train winners scored worse out of sample than
+  in, in-sample rank has no usable correlation with next-year rank, and the picker
+  never got ahead of blind equal-weighting on the pooled six years. A longer history
+  would sharpen an estimate of something already measured as noise.
 
 ## Decision
 
-Do not proceed to signal expansion, live broker wiring, or Layer A thesis
-generation on the strength of these numbers. Three independent gates agree:
-the winner's confidence interval straddles zero, the family-wise permutation test
-rejects it at p = 1.00, and out-of-sample selection has negative rank
-information. Per the review: no more pairs or signals to chase survivors — that
-raises the trial count and moves the null threshold, which is the failure mode
-this whole gate exists to catch.
+**Stage 1 is closed.** Do not proceed to signal expansion, live broker wiring, or
+Layer A thesis generation on the strength of these numbers. Three independent
+gates agree: the winner's confidence interval straddles zero, the family-wise
+permutation test puts it below every one of 2000 null draws, and out-of-sample
+selection fails to beat the no-selection control.
 
-What a stage 2 would need is a *data* upgrade (tick or hourly broker data with
-real spreads and roll history), not a *model* upgrade. Given the walk-forward
-result, the burden of proof is now on the data: a new feed has to show a signal
-that survives a permutation gate *and* a selection procedure that beats
-equal-weighting out of sample.
+**No more pairs or signals to chase survivors.** That raises the trial count and
+moves the null threshold, which is the failure mode this gate exists to catch. The
+`tests/test_stats.py` tripwire on `SIGNALS` is there to make the choice explicit.
 
-Layer D's silent zero on non-USD quotes is now fixed, so the pipeline no longer
-emits a number that looks like a flat result when it is really an unconverted
-one. Nothing else in stage 1 is blocked on engine capability: what remains blocked
-is data, and the walk-forward result says a new feed has to clear a higher bar than
-"more history" — it has to produce a signal that survives the permutation gate and
-a selection rule that beats equal-weighting out of sample.
+**No single "theory-driven" signal on this data either.** With the walk-forward
+showing selection itself is the problem and ECB fixings being non-executable, one
+hand-picked hypothesis on the same series is still a hypothesis screen with no
+execution path — it just looks more dignified. If a theory deserves a test, it
+deserves a feed that can be traded.
+
+### What a Stage 2 has to clear
+
+The burden is on the data feed, not the model. More history on the same
+non-executable fixing buys nothing: it sharpens an estimate of something already
+measured to be indistinguishable from noise. A new feed is worth wiring only if it
+can be held to all three of:
+
+1. **a permutation gate against its own empirical null** — not the iid-Gaussian
+   bound, which this dataset shows is ~1.5× too generous;
+2. **a selection rule that beats equal-weighting out of sample** — i.e. the search
+   has to add value over not searching, tested fold by fold;
+3. **a swap model backed by real broker roll history** — because the sensitivity
+   sweep shows carry, not spread, is what decides whether these survivors live.
+
+Anything short of all three is not a Stage 2.
+
+### What carries forward
+
+The pipeline is the asset, not the result. `iter_configs` as the single trial
+enumeration, the max-T permutation harness, the cost-sensitivity sweep, the
+walk-forward with its boundary handling and no-peeking test, and the
+`pnl_source` discipline in Layer D are all reusable against whatever hypothesis
+comes next. `EURUSD/1d meanrev_20` is not.
